@@ -115,37 +115,69 @@
 
 <script>
 (function () {
+  function toHalfWidthNumber(s) {
+    return s.replace(/[０-９]/g, function (c) {
+      return String.fromCharCode(c.charCodeAt(0) - 0xfee0);
+    }).replace(/[,，.．\s]/g, "");
+  }
+
+  function inRange(value, min, max) {
+    if (value === undefined || value === "") { return false; }
+    var n = parseInt(toHalfWidthNumber(value), 10);
+    return !isNaN(n) && n >= min && n <= max;
+  }
+
   var CHECKS = [
     {
       key: "次回アクション",
-      hint: "次回アクション／ToDo／宿題／持ち帰り など",
+      hint: "次回アクション／ToDo／〜します／宿題 など",
       patterns: [
-        /次回[のは]?\s*(アクション|対応|訪問|打ち?合わ?せ|ミーティング|商談|連絡|提案)/g,
-        /(ネクスト\s*ステップ|ネクストアクション|next\s*(action|step)s?)/gi,
-        /(ToDo|TODO|To Do)/g,
-        /(アクションアイテム|宿題|持ち帰り|フォローアップ|follow[\s-]?up)/gi,
-        /(いつまでに)?[^\n。]{0,20}(送付|送る|提出|共有|再訪|架電|連絡)(する|します|予定|いたします)/g
+        { re: /次回[のは]?\s*(アクション|対応|訪問|打ち?合わ?せ|ミーティング|商談|連絡|提案)/g },
+        { re: /(ネクスト\s*ステップ|ネクストアクション|next\s*(action|step)s?)/gi },
+        { re: /(ToDo|TODO|To Do)/g },
+        { re: /(アクションアイテム|宿題|持ち帰り|フォローアップ|follow[\s-]?up)/gi },
+        { re: /(送付|送り|送る|提出|共有|再訪|架電|連絡|返信|返答|訪問|提案|確認|対応|手配|調整|作成|回答)(し)?(ます|ました|する|予定|いたします|致します|しておきます)/g }
       ]
     },
     {
       key: "金額",
-      hint: "◯◯円／万円／予算／見積 など",
+      hint: "◯◯円／$◯◯／予算／見積 など",
       patterns: [
-        /[0-9０-９,，.．]+\s*(億|千万|百万|万|万円|円|千円|k|K|M)円?/g,
-        /(¥|￥|\$)\s*[0-9０-９,，.．]+/g,
-        /(金額|予算|見積(もり|り)?|単価|費用|コスト|価格|受注額|契約金額|ARR|MRR)/g
+        { re: /[0-9０-９,，.．]+\s*(億|千万|百万|万|千)?\s*円/g },
+        { re: /[0-9０-９,，.．]+\s*(億|百万|万|千)?\s*(ドル|USD|JPY|EUR|ユーロ)/gi },
+        { re: /(¥|￥|\$|€)\s*[0-9０-９,，.．]+\s*(億|千万|百万|万|千|k|K|M)?/g },
+        { re: /(金額|予算|見積(もり|り)?|単価|費用|コスト|価格|受注額|契約金額|ARR|MRR)/g }
       ]
     },
     {
       key: "期日",
       hint: "◯月◯日／期限／納期／来週 など",
       patterns: [
-        /[0-9０-９]{1,4}\s*[\/／年\-]\s*[0-9０-９]{1,2}\s*([\/／月\-]\s*[0-9０-９]{1,2}\s*日?)?/g,
-        /[0-9０-９]{1,2}\s*月\s*(末|上旬|中旬|下旬|[0-9０-９]{1,2}\s*日)/g,
-        /(期日|期限|締切|〆切|納期|デッドライン|due|deadline)/gi,
-        /(今日|明日|明後日|今週|来週|再来週|今月|来月|再来月|今期|来期|四半期末)/g,
-        /(月|火|水|木|金|土|日)曜日?(まで)?/g,
-        /Q[1-4]/g
+        // 年付きの日付（2026/8/20、2026年8月20日 など）
+        {
+          re: /([0-9０-９]{4})\s*[\/／年\-]\s*([0-9０-９]{1,2})\s*[\/／月\-]\s*([0-9０-９]{1,2})\s*日?/g,
+          validate: function (m) { return inRange(m[2], 1, 12) && inRange(m[3], 1, 31); }
+        },
+        // 「月」「日」を含む日付（8月20日、8月末 など）
+        {
+          re: /([0-9０-９]{1,2})\s*月\s*(末|上旬|中旬|下旬|([0-9０-９]{1,2})\s*日)/g,
+          validate: function (m) {
+            return inRange(m[1], 1, 12) && (m[3] === undefined || inRange(m[3], 1, 31));
+          }
+        },
+        // スラッシュ区切りは日付として妥当かつ期日を示す文脈語が続く場合のみ（例: 8/20まで）
+        {
+          re: /([0-9０-９]{1,2})\s*[\/／]\s*([0-9０-９]{1,2})\s*(まで|迄|時点|納品|提出|締切|〆切|期限|期日|納期|予定|訪問|開催|実施|に|の)/g,
+          validate: function (m) {
+            if (!inRange(m[1], 1, 12) || !inRange(m[2], 1, 31)) { return false; }
+            var before = m.input.slice(Math.max(0, m.index - 8), m.index);
+            return !/(進捗|達成|完了|割合|確率|全体|うち|中|バージョン|ver\.?|v)\s*[はがのも]?\s*$/i.test(before);
+          }
+        },
+        { re: /(期日|期限|締切|〆切|納期|デッドライン|due|deadline)/gi },
+        { re: /(今日|明日|明後日|今週|来週|再来週|今月|来月|再来月|今期|来期|四半期末)/g },
+        { re: /(月|火|水|木|金|土|日)曜日?(まで)?/g },
+        { re: /Q[1-4]/g }
       ]
     }
   ];
@@ -161,10 +193,12 @@
   function findMatches(text, patterns) {
     var found = [];
     for (var i = 0; i < patterns.length; i++) {
-      var re = new RegExp(patterns[i].source, patterns[i].flags);
+      var re = new RegExp(patterns[i].re.source, patterns[i].re.flags);
+      var validate = patterns[i].validate;
       var m;
       while ((m = re.exec(text)) !== null) {
         if (m[0] === "") { re.lastIndex++; continue; }
+        if (validate && !validate(m)) { continue; }
         var v = m[0].trim();
         if (v && found.indexOf(v) === -1) { found.push(v); }
         if (found.length >= 20) { return found; }
