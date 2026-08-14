@@ -79,7 +79,7 @@
 <body>
 <main>
   <h1>商談メモ チェッカー</h1>
-  <p class="lead">商談メモを貼り付けると、文字数と「次回アクション」「金額」「期日」の記載有無を自動で判定します。</p>
+  <p class="lead">商談メモを貼り付けると、文字数と「次回アクション」「金額」「期日」「参加者」の記載有無を自動で判定します。</p>
 
   <label for="memo">商談メモ</label>
   <textarea id="memo" placeholder="例）本日◯◯社と打ち合わせ。見積は120万円で提示。次回アクション：稟議資料を送付。期日は8月20日まで。"></textarea>
@@ -137,6 +137,13 @@
         { re: /(ToDo|TODO|To Do)/g },
         { re: /(アクションアイテム|宿題|持ち帰り|フォローアップ|follow[\s-]?up)/gi },
         { re: /(送付|送り|送る|提出|共有|再訪|架電|連絡|返信|返答|訪問|提案|確認|対応|手配|調整|作成|回答)(し)?(ます|ました|する|予定|いたします|致します|しておきます)/g }
+      ]
+    },
+    {
+      key: "参加者",
+      hint: "参加者／出席／同席 など",
+      patterns: [
+        { re: /(参加|出席|同席)/g }
       ]
     },
     {
@@ -245,10 +252,11 @@
     if (text.trim() === "") {
       summary.textContent = "メモを入力してください。";
     } else if (missing.length === 0) {
-      summary.textContent = "◯ 3項目すべて記載されています（" + okCount + "/3）。";
+      summary.textContent =
+        "◯ " + CHECKS.length + "項目すべて記載されています（" + okCount + "/" + CHECKS.length + "）。";
     } else {
       summary.textContent =
-        "× 不足している項目があります（" + okCount + "/3）：" + missing.join("、");
+        "× 不足している項目があります（" + okCount + "/" + CHECKS.length + "）：" + missing.join("、");
     }
   }
 
