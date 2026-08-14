@@ -401,11 +401,17 @@
   var NAME_HEADERS = /(担当|氏名|名前|営業|social|owner|name)/i;
   var MEMO_HEADERS = /(メモ|商談|内容|本文|note|memo|comment)/i;
 
+  // 見出しらしいセル（短く、文章になっていない）だけを見出し候補とみなす
+  function looksLikeHeader(v) {
+    return v.length > 0 && v.length <= 15 && !/[。、．，!！?？\n]/.test(v);
+  }
+
   function pickColumns(header) {
     var nameIndex = -1;
     var memoIndex = -1;
     header.forEach(function (h, idx) {
       var v = h.trim();
+      if (!looksLikeHeader(v)) { return; }
       if (nameIndex === -1 && NAME_HEADERS.test(v)) { nameIndex = idx; }
       if (memoIndex === -1 && MEMO_HEADERS.test(v)) { memoIndex = idx; }
     });
@@ -552,7 +558,12 @@
   function readFile(file) {
     if (!file) { return; }
     var reader = new FileReader();
-    reader.onload = function () { renderBatch(String(reader.result)); };
+    reader.onload = function () {
+      renderBatch(String(reader.result));
+      if (!/\.csv$/i.test(file.name)) {
+        showBatchError("「" + file.name + "」はCSVファイルではないようです。表示された内容が正しいかご確認ください。");
+      }
+    };
     reader.onerror = function () { showBatchError("ファイルを読み込めませんでした。"); };
     reader.readAsText(file, "UTF-8");
   }
