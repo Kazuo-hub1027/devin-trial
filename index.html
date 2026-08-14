@@ -74,13 +74,45 @@
   .hit { background: #fff3cd; padding: 0 2px; border-radius: 2px; }
   .empty { color: #57606a; }
   .summary { padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); font-size: 14px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
+  .tabs button {
+    border: 1px solid var(--border);
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+    margin-bottom: -1px;
+    background: var(--bg);
+  }
+  .tabs button[aria-selected="true"] { background: #fff; font-weight: bold; }
+  .drop {
+    border: 2px dashed var(--border);
+    border-radius: 6px;
+    padding: 24px 16px;
+    text-align: center;
+    color: #57606a;
+    font-size: 14px;
+    background: var(--bg);
+  }
+  .drop.over { border-color: #0969da; background: #ddf4ff; }
+  .drop input[type="file"] { display: block; margin: 10px auto 0; }
+  .note { font-size: 13px; color: #57606a; }
+  .rate { font-weight: bold; }
+  .rate.low { color: var(--ng); }
+  td.hits { font-size: 13px; }
+  .memo-cell { font-size: 13px; color: #57606a; max-width: 260px; }
+  .error { color: var(--ng); font-size: 14px; }
 </style>
 </head>
 <body>
 <main>
   <h1>商談メモ チェッカー</h1>
-  <p class="lead">商談メモを貼り付けると、文字数と「次回アクション」「金額」「期日」の記載有無を自動で判定します。</p>
+  <p class="lead">商談メモを貼り付けると、文字数と「次回アクション」「金額」「期日」「参加者」の記載有無を自動で判定します。CSVファイルを読み込めば、部下のメモをまとめて確認できます。</p>
 
+  <div class="tabs" role="tablist">
+    <button type="button" id="tabSingle" role="tab" aria-selected="true" aria-controls="paneSingle">1件ずつ確認</button>
+    <button type="button" id="tabBatch" role="tab" aria-selected="false" aria-controls="paneBatch">CSVでまとめて確認</button>
+  </div>
+
+<div id="paneSingle">
   <label for="memo">商談メモ</label>
   <textarea id="memo" placeholder="例）本日◯◯社と打ち合わせ。見積は120万円で提示。次回アクション：稟議資料を送付。期日は8月20日まで。"></textarea>
 
@@ -111,6 +143,57 @@
     <h2>3. 総合判定</h2>
     <p class="summary" id="summary">メモを入力してください。</p>
   </section>
+</div>
+
+<div id="paneBatch" hidden>
+  <div class="drop" id="drop">
+    CSVファイルをここにドラッグ&amp;ドロップ、または下のボタンから選んでください。
+    <input type="file" id="file" accept=".csv,text/csv">
+    <p class="note">
+      1行目を見出しとして読み、「担当」「氏名」などを含む列を担当者名、「メモ」「商談」「内容」などを含む列をメモ本文として扱います。<br>
+      見出しで判別できない場合は、1列目を担当者名、最後の列をメモ本文とみなします。<br>
+      ファイルはブラウザ内だけで処理され、どこにも送信されません。
+    </p>
+  </div>
+
+  <p class="error" id="batchError" hidden></p>
+
+  <section>
+    <h2>1. 全体サマリー</h2>
+    <p class="summary" id="batchSummary">CSVファイルを読み込んでください。</p>
+  </section>
+
+  <section>
+    <h2>2. 項目別の記入率</h2>
+    <table>
+      <thead>
+        <tr><th>項目</th><th>記入率</th><th>記入なしの担当者</th></tr>
+      </thead>
+      <tbody id="byItem"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>3. 担当者別の記入率</h2>
+    <table>
+      <thead>
+        <tr><th>担当者</th><th>件数</th><th>記入率</th><th>記入なしの項目</th></tr>
+      </thead>
+      <tbody id="byPerson"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>4. メモ1件ごとの判定</h2>
+    <table>
+      <thead>
+        <tr id="rowsHead"><th>#</th><th>担当者</th><th>メモ（冒頭）</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="note">◯の欄に表示されているのが、判定の根拠になった文字列です。</p>
+  </section>
+</div>
 </main>
 
 <script>
@@ -137,6 +220,13 @@
         { re: /(ToDo|TODO|To Do)/g },
         { re: /(アクションアイテム|宿題|持ち帰り|フォローアップ|follow[\s-]?up)/gi },
         { re: /(送付|送り|送る|提出|共有|再訪|架電|連絡|返信|返答|訪問|提案|確認|対応|手配|調整|作成|回答)(し)?(ます|ました|する|予定|いたします|致します|しておきます)/g }
+      ]
+    },
+    {
+      key: "参加者",
+      hint: "参加者／出席／同席 など",
+      patterns: [
+        { re: /(参加|出席|同席)/g }
       ]
     },
     {
@@ -245,10 +335,11 @@
     if (text.trim() === "") {
       summary.textContent = "メモを入力してください。";
     } else if (missing.length === 0) {
-      summary.textContent = "◯ 3項目すべて記載されています（" + okCount + "/3）。";
+      summary.textContent =
+        "◯ " + CHECKS.length + "項目すべて記載されています（" + okCount + "/" + CHECKS.length + "）。";
     } else {
       summary.textContent =
-        "× 不足している項目があります（" + okCount + "/3）：" + missing.join("、");
+        "× 不足している項目があります（" + okCount + "/" + CHECKS.length + "）：" + missing.join("、");
     }
   }
 
@@ -259,6 +350,241 @@
     render();
   });
   render();
+
+  // ---- タブ切り替え ----
+  var tabSingle = document.getElementById("tabSingle");
+  var tabBatch = document.getElementById("tabBatch");
+  var paneSingle = document.getElementById("paneSingle");
+  var paneBatch = document.getElementById("paneBatch");
+
+  function selectTab(batch) {
+    tabSingle.setAttribute("aria-selected", batch ? "false" : "true");
+    tabBatch.setAttribute("aria-selected", batch ? "true" : "false");
+    paneSingle.hidden = batch;
+    paneBatch.hidden = !batch;
+  }
+  tabSingle.addEventListener("click", function () { selectTab(false); });
+  tabBatch.addEventListener("click", function () { selectTab(true); });
+
+  // ---- CSV 読み込み ----
+  function parseCsv(text) {
+    var rows = [];
+    var row = [];
+    var field = "";
+    var quoted = false;
+    var i = 0;
+    text = text.replace(/^\uFEFF/, "");
+    while (i < text.length) {
+      var c = text.charAt(i);
+      if (quoted) {
+        if (c === '"') {
+          if (text.charAt(i + 1) === '"') { field += '"'; i += 2; continue; }
+          quoted = false; i++; continue;
+        }
+        field += c; i++; continue;
+      }
+      if (c === '"') { quoted = true; i++; continue; }
+      if (c === ",") { row.push(field); field = ""; i++; continue; }
+      if (c === "\r" || c === "\n") {
+        if (c === "\r" && text.charAt(i + 1) === "\n") { i++; }
+        row.push(field); rows.push(row); row = []; field = ""; i++; continue;
+      }
+      field += c; i++;
+    }
+    row.push(field);
+    rows.push(row);
+    return rows.filter(function (r) {
+      return r.some(function (v) { return v.trim() !== ""; });
+    });
+  }
+
+  var NAME_HEADERS = /(担当|氏名|名前|営業|social|owner|name)/i;
+  var MEMO_HEADERS = /(メモ|商談|内容|本文|note|memo|comment)/i;
+
+  // 見出しらしいセル（短く、文章になっていない）だけを見出し候補とみなす
+  function looksLikeHeader(v) {
+    return v.length > 0 && v.length <= 15 && !/[。、．，!！?？\n]/.test(v);
+  }
+
+  function pickColumns(header) {
+    var nameIndex = -1;
+    var memoIndex = -1;
+    header.forEach(function (h, idx) {
+      var v = h.trim();
+      if (!looksLikeHeader(v)) { return; }
+      if (nameIndex === -1 && NAME_HEADERS.test(v)) { nameIndex = idx; }
+      if (memoIndex === -1 && MEMO_HEADERS.test(v)) { memoIndex = idx; }
+    });
+    var hasHeader = nameIndex !== -1 || memoIndex !== -1;
+    if (nameIndex === -1) { nameIndex = 0; }
+    if (memoIndex === -1 || memoIndex === nameIndex) { memoIndex = header.length - 1; }
+    return { name: nameIndex, memo: memoIndex, hasHeader: hasHeader };
+  }
+
+  function hitsHtml(hits, hint) {
+    if (hits.length === 0) {
+      return '<span class="empty">検出なし（' + escapeHtml(hint) + "）</span>";
+    }
+    var cell = hits.slice(0, 5).map(function (h) {
+      return '<span class="hit">' + escapeHtml(h) + "</span>";
+    }).join(" / ");
+    if (hits.length > 5) { cell += " ほか" + (hits.length - 5) + "件"; }
+    return cell;
+  }
+
+  function rateHtml(ok, total) {
+    if (total === 0) { return "-"; }
+    var pct = Math.round((ok / total) * 100);
+    return '<span class="rate' + (pct < 100 ? " low" : "") + '">' + pct + "%</span>（" + ok + "/" + total + "）";
+  }
+
+  var batchError = document.getElementById("batchError");
+  var batchSummary = document.getElementById("batchSummary");
+  var rowsHead = document.getElementById("rowsHead");
+  var rowsBody = document.getElementById("rows");
+  var byItemBody = document.getElementById("byItem");
+  var byPersonBody = document.getElementById("byPerson");
+
+  function showBatchError(message) {
+    batchError.textContent = message;
+    batchError.hidden = false;
+  }
+
+  function renderBatch(text) {
+    batchError.hidden = true;
+    rowsBody.innerHTML = "";
+    byItemBody.innerHTML = "";
+    byPersonBody.innerHTML = "";
+
+    var table = parseCsv(text);
+    if (table.length === 0) {
+      showBatchError("読み込めるデータがありませんでした。");
+      batchSummary.textContent = "CSVファイルを読み込んでください。";
+      return;
+    }
+
+    var cols = pickColumns(table[0]);
+    var dataRows = cols.hasHeader ? table.slice(1) : table;
+    if (dataRows.length === 0) {
+      showBatchError("見出し行のみで、メモのデータがありませんでした。");
+      batchSummary.textContent = "CSVファイルを読み込んでください。";
+      return;
+    }
+
+    rowsHead.innerHTML = "<th>#</th><th>担当者</th><th>メモ（冒頭）</th>" +
+      CHECKS.map(function (c) { return "<th>" + escapeHtml(c.key) + "</th>"; }).join("");
+
+    var itemOk = CHECKS.map(function () { return 0; });
+    var itemMissingBy = CHECKS.map(function () { return []; });
+    var people = {};
+    var order = [];
+    var allOkRows = 0;
+
+    dataRows.forEach(function (r, index) {
+      var name = (r[cols.name] || "").trim() || "（担当者名なし）";
+      var body = (r[cols.memo] || "").trim();
+
+      if (!people[name]) {
+        people[name] = { count: 0, ok: 0, total: 0, missing: {} };
+        order.push(name);
+      }
+      var person = people[name];
+      person.count++;
+
+      var cells = "";
+      var rowOk = 0;
+      CHECKS.forEach(function (check, ci) {
+        var hits = body === "" ? [] : findMatches(body, check.patterns);
+        var ok = hits.length > 0;
+        if (ok) {
+          rowOk++;
+          itemOk[ci]++;
+          person.ok++;
+        } else {
+          if (itemMissingBy[ci].indexOf(name) === -1) { itemMissingBy[ci].push(name); }
+          person.missing[check.key] = (person.missing[check.key] || 0) + 1;
+        }
+        person.total++;
+        cells += '<td class="hits"><span class="badge ' + (ok ? "ok" : "ng") + '">' +
+          (ok ? "◯" : "×") + "</span> " + hitsHtml(hits, check.hint) + "</td>";
+      });
+      if (rowOk === CHECKS.length) { allOkRows++; }
+
+      var preview = body.replace(/\s+/g, " ").slice(0, 40);
+      if (body.length > 40) { preview += "…"; }
+
+      var tr = document.createElement("tr");
+      tr.innerHTML =
+        "<td>" + (index + 1) + "</td>" +
+        "<td>" + escapeHtml(name) + "</td>" +
+        '<td class="memo-cell">' + (preview === "" ? '<span class="empty">（空）</span>' : escapeHtml(preview)) + "</td>" +
+        cells;
+      rowsBody.appendChild(tr);
+    });
+
+    CHECKS.forEach(function (check, ci) {
+      var tr = document.createElement("tr");
+      tr.innerHTML =
+        "<th>" + escapeHtml(check.key) + "</th>" +
+        "<td>" + rateHtml(itemOk[ci], dataRows.length) + "</td>" +
+        "<td>" + (itemMissingBy[ci].length === 0
+          ? '<span class="empty">なし</span>'
+          : escapeHtml(itemMissingBy[ci].join("、"))) + "</td>";
+      byItemBody.appendChild(tr);
+    });
+
+    order.forEach(function (name) {
+      var person = people[name];
+      var missing = Object.keys(person.missing).map(function (k) {
+        return k + "（" + person.missing[k] + "件）";
+      });
+      var tr = document.createElement("tr");
+      tr.innerHTML =
+        "<th>" + escapeHtml(name) + "</th>" +
+        "<td>" + person.count + "件</td>" +
+        "<td>" + rateHtml(person.ok, person.total) + "</td>" +
+        "<td>" + (missing.length === 0
+          ? '<span class="empty">なし</span>'
+          : escapeHtml(missing.join("、"))) + "</td>";
+      byPersonBody.appendChild(tr);
+    });
+
+    batchSummary.textContent =
+      dataRows.length + "件のメモを確認しました（担当者 " + order.length + "名）。" +
+      CHECKS.length + "項目すべて記載ありは " + allOkRows + "件、" +
+      "不足ありは " + (dataRows.length - allOkRows) + "件です。";
+  }
+
+  function readFile(file) {
+    if (!file) { return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      renderBatch(String(reader.result));
+      if (!/\.csv$/i.test(file.name)) {
+        showBatchError("「" + file.name + "」はCSVファイルではないようです。表示された内容が正しいかご確認ください。");
+      }
+    };
+    reader.onerror = function () { showBatchError("ファイルを読み込めませんでした。"); };
+    reader.readAsText(file, "UTF-8");
+  }
+
+  var drop = document.getElementById("drop");
+  document.getElementById("file").addEventListener("change", function (e) {
+    readFile(e.target.files[0]);
+  });
+  ["dragenter", "dragover"].forEach(function (type) {
+    drop.addEventListener(type, function (e) {
+      e.preventDefault();
+      drop.classList.add("over");
+    });
+  });
+  ["dragleave", "drop"].forEach(function (type) {
+    drop.addEventListener(type, function () { drop.classList.remove("over"); });
+  });
+  drop.addEventListener("drop", function (e) {
+    e.preventDefault();
+    readFile(e.dataTransfer.files[0]);
+  });
 })();
 </script>
 </body>
